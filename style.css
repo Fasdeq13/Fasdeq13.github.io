@@ -65,6 +65,7 @@ h1 { font-size: clamp(56px,7vw,98px); letter-spacing: -.065em; color: #eddfff }
 h2 { font-size: clamp(29px,3vw,38px) }
 #views button { width: 44px }
 .projects { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px }
+.leak { --bg:#163038; --tone:#8ce8da; --art:url(assets/system.svg) }
 .air { --bg:#312641; --tone:#d4b8ff; --art:url(assets/sound.svg) }
 .gram { --bg:#1c3045; --tone:#a6d2ff; --art:url(assets/flight.svg) }
 .os { --bg:#193530; --tone:#9ce8cf; --art:url(assets/system.svg) }
