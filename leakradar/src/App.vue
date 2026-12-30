@@ -108,7 +108,10 @@ function mapError(err: unknown): { text: string; badge: string } {
       return { text: payload || t('errorDecryptFailed'), badge: '' }
     }
     if (err.code === 'TLS_ERROR') return { text: t('errorTls'), badge: err.detail || '' }
-    if (err.code === 'HTTP_ERROR') return { text: t('errorInvalidUrl'), badge: err.status ? String(err.status) : '' }
+    if (err.code === 'HTTP_ERROR') {
+      const badge = err.detail && err.detail !== String(err.status) ? `${err.status || ''} ${err.detail}`.trim() : (err.status ? String(err.status) : '')
+      return { text: t('errorInvalidUrl'), badge }
+    }
     if (err.code === 'EMPTY_RESPONSE') return { text: t('errorDecryptFailed'), badge: '' }
     if (err.code === 'NETWORK_ERROR') return { text: t('errorNetwork'), badge: '' }
     return { text: t('errorInvalidUrl'), badge: '' }
