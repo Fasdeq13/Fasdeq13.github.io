@@ -62,7 +62,6 @@ function requestWithTls(
         options.maxVersion = 'TLSv1.3'
       } else {
         options.minVersion = 'TLSv1.2'
-        options.maxVersion = 'TLSv1.2'
       }
     }
 
@@ -290,6 +289,8 @@ function leakRadarProxy(): Plugin {
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
       res.end(JSON.stringify(result))
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'FETCH_FAILED'
+      console.error('[__lr_proxy]', target, msg)
       res.statusCode = 502
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
       const tlsErr = isTlsError(err)
@@ -297,7 +298,7 @@ function leakRadarProxy(): Plugin {
         status: 502,
         errorCode: tlsErr ? 'TLS_ERROR' : 'FETCH_FAILED',
         tlsVersion: tlsMode === '1.3' ? 'TLSv1.3' : 'TLSv1.2',
-        error: err instanceof Error ? err.message : 'FETCH_FAILED'
+        error: msg
       }))
     }
   }
