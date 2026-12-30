@@ -105,14 +105,17 @@ export async function fetchSubscription(
 
   if (isLocalhost()) {
     try {
-      const proxyHeaders: Record<string, string> = { ...headers }
+      const proxyHeaders: Record<string, string> = {
+        ...headers,
+        'x-lr-tls': options.tls13Only ? '1.3' : '1.2'
+      }
       if (hwid.userAgent.trim()) {
         proxyHeaders['x-lr-ua'] = hwid.userAgent.trim()
       }
       const res = await fetchWithTimeout(
         `/__lr_proxy?url=${encodeURIComponent(targetUrl)}`,
         { method: 'GET', headers: proxyHeaders },
-        20000,
+        22000,
         signal
       )
       const contentType = res.headers.get('content-type') || ''
@@ -124,8 +127,13 @@ export async function fetchSubscription(
           headers?: Record<string, string>
           body?: string
           error?: string
+          errorCode?: string
+          tlsVersion?: string
         }
         const status = data.status ?? res.status
+        if (data.errorCode === 'TLS_ERROR') {
+          throw new AppError('TLS_ERROR', status, data.tlsVersion || (options.tls13Only ? 'TLS 1.3' : 'TLS 1.2'))
+        }
         if (status >= 400 || typeof data.body !== 'string') {
           throw new AppError('HTTP_ERROR', status, String(status))
         }
@@ -164,16 +172,31 @@ export async function fetchSubscription(
     }
   }
 
+  try {
+    const simpleRes = await fetchWithTimeout(targetUrl, { method: 'GET', redirect: 'follow' }, 12000, signal)
+    if (simpleRes.ok) {
+      const body = await simpleRes.text()
+      if (body.trim()) {
+        return {
+          body,
+          meta: buildMeta(rawUrl, simpleRes.url, simpleRes.redirected, simpleRes.status, headersToRecord(simpleRes.headers))
+        }
+      }
+    }
+  } catch {
+  }
+
   const corsProxies = [
     (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
-    (u: string) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`
+    (u: string) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+    (u: string) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
   ]
 
   let lastStatus: number | undefined
   for (const buildProxy of corsProxies) {
     if (signal?.aborted) throw new AppError('NETWORK_ERROR')
     try {
-      const res = await fetchWithTimeout(buildProxy(targetUrl), { method: 'GET', headers }, 16000, signal)
+      const res = await fetchWithTimeout(buildProxy(targetUrl), { method: 'GET' }, 16000, signal)
       if (!res.ok) {
         lastStatus = res.status
         continue
