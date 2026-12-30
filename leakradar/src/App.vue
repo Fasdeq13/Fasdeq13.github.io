@@ -22,6 +22,7 @@ const activeTab = ref<'report' | 'sub' | 'json'>('report')
 const isLoading = ref(false)
 const errorText = ref('')
 const errorBadge = ref('')
+const errorOpenUrl = ref('')
 const toastMsg = ref('')
 const report = ref<AnalysisReport | null>(null)
 
@@ -86,13 +87,21 @@ function clearInput() {
   inputUrl.value = ''
   errorText.value = ''
   errorBadge.value = ''
+  errorOpenUrl.value = ''
 }
 
-function mapError(err: unknown): { text: string; badge: string } {
+function mapError(err: unknown): { text: string; badge: string; openUrl?: string } {
   if (err instanceof AppError) {
     if (err.code === 'ENCRYPTED_HAPP') return { text: t('errorEncryptedHapp'), badge: 'happ://' }
     if (err.code === 'ENCRYPTED_INCY') return { text: t('errorEncryptedIncy'), badge: 'incy://' }
     if (err.code === 'DECRYPT_FAILED') return { text: t('errorDecryptFailed'), badge: '' }
+    if (err.code === 'CORS_BLOCKED') {
+      return {
+        text: t('errorCorsBlocked'),
+        badge: '',
+        openUrl: err.detail && /^https?:\/\//i.test(err.detail) ? err.detail : ''
+      }
+    }
     if (err.code === 'SUB_ERROR') {
       const payload = err.detail || ''
       const sep = payload.indexOf('|')
@@ -126,6 +135,7 @@ async function startAnalyze() {
   const raw = inputUrl.value.trim()
   errorText.value = ''
   errorBadge.value = ''
+  errorOpenUrl.value = ''
   if (!raw) {
     errorText.value = t('errorInvalidUrl')
     return
@@ -161,6 +171,7 @@ async function startAnalyze() {
     const mapped = mapError(err)
     errorText.value = mapped.text
     errorBadge.value = mapped.badge
+    errorOpenUrl.value = mapped.openUrl || ''
     progress.phase = 'error'
   } finally {
     isLoading.value = false
@@ -254,6 +265,15 @@ function resetCheck() {
               <div v-if="errorText" class="error-banner" role="alert">
                 <span class="err-icon">!</span>
                 <span class="err-text">{{ errorText }}</span>
+                <a
+                  v-if="errorOpenUrl"
+                  :href="errorOpenUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="err-open"
+                >
+                  {{ t('openLink') }}
+                </a>
                 <span v-if="errorBadge" class="err-badge">{{ errorBadge }}</span>
               </div>
             </transition>
@@ -595,6 +615,17 @@ function resetCheck() {
 
 .err-text {
   flex: 1;
+}
+
+.err-open {
+  padding: 5px 12px;
+  border-radius: var(--md-shape-full);
+  background: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-decoration: none;
+  flex-shrink: 0;
 }
 
 .err-badge {
