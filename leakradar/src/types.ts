@@ -194,6 +194,7 @@ export type AppErrorCode =
   | 'SUB_ERROR'
   | 'DECRYPT_FAILED'
   | 'TLS_ERROR'
+  | 'CORS_BLOCKED'
   | 'HTTP_ERROR'
   | 'NETWORK_ERROR'
   | 'EMPTY_RESPONSE'
