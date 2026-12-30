@@ -186,19 +186,46 @@ export async function fetchSubscription(
   } catch {
   }
 
+  try {
+    const res = await fetchWithTimeout(
+      `https://allorigins.hexlet.app/get?url=${encodeURIComponent(targetUrl)}`,
+      { method: 'GET' },
+      16000,
+      signal
+    )
+    if (res.ok) {
+      const data = await res.json() as {
+        contents?: string | null
+        status?: { url?: string; http_code?: number; content_type?: string }
+      }
+      const realStatus = data.status?.http_code ?? 0
+      if (realStatus >= 400) {
+        throw new AppError('HTTP_ERROR', realStatus, String(realStatus))
+      }
+      if (typeof data.contents === 'string' && data.contents.trim()) {
+        const finalUrl = data.status?.url || rawUrl
+        return {
+          body: data.contents,
+          meta: buildMeta(rawUrl, finalUrl, finalUrl !== rawUrl, realStatus || 200, headersToRecord(res.headers))
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'HTTP_ERROR') {
+      throw err
+    }
+  }
+
   const corsProxies = [
-    (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
-    (u: string) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
-    (u: string) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
+    (u: string) => `https://allorigins.hexlet.app/raw?url=${encodeURIComponent(u)}`,
+    (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
   ]
 
-  let lastStatus: number | undefined
   for (const buildProxy of corsProxies) {
     if (signal?.aborted) throw new AppError('NETWORK_ERROR')
     try {
       const res = await fetchWithTimeout(buildProxy(targetUrl), { method: 'GET' }, 16000, signal)
       if (!res.ok) {
-        lastStatus = res.status
         continue
       }
       const body = await res.text()
@@ -212,9 +239,6 @@ export async function fetchSubscription(
     }
   }
 
-  if (lastStatus && lastStatus >= 400) {
-    throw new AppError('HTTP_ERROR', lastStatus, String(lastStatus))
-  }
   throw new AppError('NETWORK_ERROR')
 }
 
