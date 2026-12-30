@@ -19,6 +19,7 @@ export interface OptionsConfig {
   disableHwid: boolean
   bypassCache: boolean
   useCorsProxy: boolean
+  tls13Only: boolean
 }
 
 export interface GeoInfo {
@@ -192,6 +193,7 @@ export type AppErrorCode =
   | 'ENCRYPTED_INCY'
   | 'SUB_ERROR'
   | 'DECRYPT_FAILED'
+  | 'TLS_ERROR'
   | 'HTTP_ERROR'
   | 'NETWORK_ERROR'
   | 'EMPTY_RESPONSE'
