@@ -1,5 +1,5 @@
 import type { HwidConfig, OptionsConfig, SubscriptionMeta } from '../types'
-import { AppError, decodeProfileTitle, parseSubscriptionUserInfo } from './linkDecoder'
+import { AppError, decodeProfileTitle, parseSubscriptionUserInfo, safeBase64Decode } from './linkDecoder'
 
 export interface FetchResult {
   body: string
@@ -83,6 +83,47 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   } finally {
     clearTimeout(timer)
     externalSignal?.removeEventListener('abort', onAbort)
+  }
+}
+
+function unwrapDataUri(raw: string): string {
+  const m = raw.match(/^data:[^;]+;base64,(.+)$/i)
+  if (!m || !m[1]) return raw
+  return safeBase64Decode(m[1]) || raw
+}
+
+async function fetchViaAllOrigins(endpoint: string, rawUrl: string, targetUrl: string, signal?: AbortSignal): Promise<FetchResult | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${endpoint}/get?url=${encodeURIComponent(targetUrl)}`,
+      { method: 'GET' },
+      14000,
+      signal
+    )
+    if (!res.ok) return null
+    const data = await res.json() as {
+      contents?: string | null
+      status?: { url?: string; http_code?: number; content_type?: string }
+    }
+    const realStatus = data.status?.http_code ?? 0
+    if (realStatus >= 400 && realStatus < 500) {
+      throw new AppError('HTTP_ERROR', realStatus, String(realStatus))
+    }
+    if (realStatus < 400 && typeof data.contents === 'string' && data.contents.trim()) {
+      const finalUrl = data.status?.url || rawUrl
+      const body = unwrapDataUri(data.contents)
+      if (!body.trim()) return null
+      return {
+        body,
+        meta: buildMeta(rawUrl, finalUrl, finalUrl !== rawUrl, realStatus || 200, headersToRecord(res.headers))
+      }
+    }
+    return null
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'HTTP_ERROR') {
+      throw err
+    }
+    return null
   }
 }
 
@@ -186,49 +227,19 @@ export async function fetchSubscription(
   } catch {
   }
 
-  try {
-    const res = await fetchWithTimeout(
-      `https://allorigins.hexlet.app/get?url=${encodeURIComponent(targetUrl)}`,
-      { method: 'GET' },
-      16000,
-      signal
-    )
-    if (res.ok) {
-      const data = await res.json() as {
-        contents?: string | null
-        status?: { url?: string; http_code?: number; content_type?: string }
-      }
-      const realStatus = data.status?.http_code ?? 0
-      if (realStatus >= 400 && realStatus < 500) {
-        throw new AppError('HTTP_ERROR', realStatus, String(realStatus))
-      }
-      if (realStatus < 400 && typeof data.contents === 'string' && data.contents.trim()) {
-        const finalUrl = data.status?.url || rawUrl
-        return {
-          body: data.contents,
-          meta: buildMeta(rawUrl, finalUrl, finalUrl !== rawUrl, realStatus || 200, headersToRecord(res.headers))
-        }
-      }
-    }
-  } catch (err) {
-    if (err instanceof AppError && err.code === 'HTTP_ERROR') {
-      throw err
-    }
-  }
-
-  const corsProxies = [
-    (u: string) => `https://allorigins.hexlet.app/raw?url=${encodeURIComponent(u)}`,
-    (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
+  const origins = [
+    'https://allorigins.hexlet.app',
+    'https://api.allorigins.win'
   ]
 
-  for (const buildProxy of corsProxies) {
-    if (signal?.aborted) throw new AppError('NETWORK_ERROR')
+  for (const origin of origins) {
+    if (signal?.aborted) throw new AppError('CORS_BLOCKED', undefined, rawUrl)
+    const viaGet = await fetchViaAllOrigins(origin, rawUrl, targetUrl, signal)
+    if (viaGet) return viaGet
     try {
-      const res = await fetchWithTimeout(buildProxy(targetUrl), { method: 'GET' }, 16000, signal)
-      if (!res.ok) {
-        continue
-      }
-      const body = await res.text()
+      const res = await fetchWithTimeout(`${origin}/raw?url=${encodeURIComponent(targetUrl)}`, { method: 'GET' }, 12000, signal)
+      if (!res.ok) continue
+      const body = unwrapDataUri(await res.text())
       if (!body.trim()) continue
       return {
         body,
@@ -239,7 +250,7 @@ export async function fetchSubscription(
     }
   }
 
-  throw new AppError('NETWORK_ERROR')
+  throw new AppError('CORS_BLOCKED', undefined, rawUrl)
 }
 
 export function createEmptyMeta(): SubscriptionMeta {
