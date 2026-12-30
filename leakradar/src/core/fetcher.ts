@@ -135,7 +135,7 @@ export async function fetchSubscription(
           throw new AppError('TLS_ERROR', status, data.tlsVersion || (options.tls13Only ? 'TLS 1.3' : 'TLS 1.2'))
         }
         if (status >= 400 || typeof data.body !== 'string') {
-          throw new AppError('HTTP_ERROR', status, String(status))
+          throw new AppError('HTTP_ERROR', status, data.error || String(status))
         }
         if (!data.body.trim()) {
           throw new AppError('EMPTY_RESPONSE', status)
@@ -199,10 +199,10 @@ export async function fetchSubscription(
         status?: { url?: string; http_code?: number; content_type?: string }
       }
       const realStatus = data.status?.http_code ?? 0
-      if (realStatus >= 400) {
+      if (realStatus >= 400 && realStatus < 500) {
         throw new AppError('HTTP_ERROR', realStatus, String(realStatus))
       }
-      if (typeof data.contents === 'string' && data.contents.trim()) {
+      if (realStatus < 400 && typeof data.contents === 'string' && data.contents.trim()) {
         const finalUrl = data.status?.url || rawUrl
         return {
           body: data.contents,
