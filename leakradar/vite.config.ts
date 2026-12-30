@@ -1,6 +1,9 @@
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import http from 'node:http'
+import https from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { TLSSocket } from 'node:tls'
 
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = []
@@ -8,6 +11,115 @@ async function readBody(req: IncomingMessage): Promise<string> {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
   }
   return Buffer.concat(chunks).toString('utf8')
+}
+
+interface HttpResult {
+  status: number
+  url: string
+  redirected: boolean
+  headers: Record<string, string>
+  body: string
+  tlsVersion: string
+}
+
+function isTlsError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: string; message?: string }
+  const code = String(e.code || '')
+  const msg = String(e.message || '')
+  return /ERR_SSL|EPROTO|CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|TLS|SSL/i.test(`${code} ${msg}`)
+}
+
+function requestWithTls(
+  targetUrl: string,
+  headers: Record<string, string>,
+  tlsMode: '1.2' | '1.3',
+  redirectsLeft = 5,
+  originalUrl = targetUrl
+): Promise<HttpResult> {
+  return new Promise((resolve, reject) => {
+    let parsed: URL
+    try {
+      parsed = new URL(targetUrl)
+    } catch (err) {
+      reject(err)
+      return
+    }
+    const isHttps = parsed.protocol === 'https:'
+    const client = isHttps ? https : http
+    const options: https.RequestOptions = {
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || (isHttps ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers,
+      timeout: 18000
+    }
+    if (isHttps) {
+      if (tlsMode === '1.3') {
+        options.minVersion = 'TLSv1.3'
+        options.maxVersion = 'TLSv1.3'
+      } else {
+        options.minVersion = 'TLSv1.2'
+        options.maxVersion = 'TLSv1.2'
+      }
+    }
+
+    const req = client.request(options, (upRes) => {
+      const status = upRes.statusCode || 0
+      const loc = upRes.headers.location
+      if (loc && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
+        upRes.resume()
+        const nextUrl = new URL(loc, parsed).toString()
+        requestWithTls(nextUrl, headers, tlsMode, redirectsLeft - 1, originalUrl).then(resolve, reject)
+        return
+      }
+      const chunks: Buffer[] = []
+      let tlsVersion = ''
+      const sock = upRes.socket as TLSSocket | null
+      if (isHttps && sock && typeof sock.getProtocol === 'function') {
+        tlsVersion = sock.getProtocol() || ''
+      }
+      upRes.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      })
+      upRes.on('end', () => {
+        const exposeHeaders = [
+          'subscription-userinfo',
+          'profile-title',
+          'profile-update-interval',
+          'support-url',
+          'profile-web-page-url',
+          'content-disposition',
+          'content-type',
+          'announce'
+        ]
+        const headersOut: Record<string, string> = {}
+        for (const name of exposeHeaders) {
+          const val = upRes.headers[name]
+          if (typeof val === 'string' && val) headersOut[name] = val
+          else if (Array.isArray(val) && val.length) headersOut[name] = val.join(', ')
+        }
+        if (tlsVersion) headersOut['x-tls-version'] = tlsVersion
+        resolve({
+          status,
+          url: targetUrl,
+          redirected: targetUrl !== originalUrl,
+          headers: headersOut,
+          body: Buffer.concat(chunks).toString('utf8'),
+          tlsVersion
+        })
+      })
+      upRes.on('error', reject)
+    })
+
+    req.on('timeout', () => {
+      req.destroy(new Error('REQUEST_TIMEOUT'))
+    })
+    req.on('error', reject)
+    req.end()
+  })
 }
 
 interface GeoVote {
@@ -169,46 +281,22 @@ function leakRadarProxy(): Plugin {
     if (typeof uaOverride === 'string' && uaOverride.trim()) {
       forwardHeaders['user-agent'] = uaOverride
     }
+    const tlsHeader = req.headers['x-lr-tls']
+    const tlsMode: '1.2' | '1.3' = tlsHeader === '1.3' ? '1.3' : '1.2'
+
     try {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 18000)
-      const upstream = await fetch(target, {
-        method: 'GET',
-        headers: forwardHeaders,
-        redirect: 'follow',
-        signal: controller.signal
-      })
-      clearTimeout(timer)
-      const body = await upstream.text()
-      const exposeHeaders = [
-        'subscription-userinfo',
-        'profile-title',
-        'profile-update-interval',
-        'support-url',
-        'profile-web-page-url',
-        'content-disposition',
-        'content-type',
-        'announce'
-      ]
-      res.statusCode = upstream.status
+      const result = await requestWithTls(target, forwardHeaders, tlsMode)
+      res.statusCode = result.status
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
-      const headersOut: Record<string, string> = {}
-      for (const name of exposeHeaders) {
-        const v = upstream.headers.get(name)
-        if (v) headersOut[name] = v
-      }
-      res.end(JSON.stringify({
-        status: upstream.status,
-        url: upstream.url,
-        redirected: upstream.redirected,
-        headers: headersOut,
-        body
-      }))
+      res.end(JSON.stringify(result))
     } catch (err) {
       res.statusCode = 502
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      const tlsErr = isTlsError(err)
       res.end(JSON.stringify({
         status: 502,
+        errorCode: tlsErr ? 'TLS_ERROR' : 'FETCH_FAILED',
+        tlsVersion: tlsMode === '1.3' ? 'TLSv1.3' : 'TLSv1.2',
         error: err instanceof Error ? err.message : 'FETCH_FAILED'
       }))
     }
