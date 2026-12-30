@@ -29,7 +29,8 @@ const hwid = ref<HwidConfig>(generateHwidConfig())
 const opts = reactive<OptionsConfig>({
   disableHwid: false,
   bypassCache: false,
-  useCorsProxy: true
+  useCorsProxy: true,
+  tls13Only: false
 })
 
 const progress = reactive<ProgressState>({
@@ -106,6 +107,7 @@ function mapError(err: unknown): { text: string; badge: string } {
       }
       return { text: payload || t('errorDecryptFailed'), badge: '' }
     }
+    if (err.code === 'TLS_ERROR') return { text: t('errorTls'), badge: err.detail || '' }
     if (err.code === 'HTTP_ERROR') return { text: t('errorInvalidUrl'), badge: err.status ? String(err.status) : '' }
     if (err.code === 'EMPTY_RESPONSE') return { text: t('errorDecryptFailed'), badge: '' }
     if (err.code === 'NETWORK_ERROR') return { text: t('errorNetwork'), badge: '' }
