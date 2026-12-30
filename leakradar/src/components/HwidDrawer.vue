@@ -257,6 +257,18 @@ function setUaMode(mode: 'auto' | 'custom') {
             <span class="m3-thumb"></span>
           </span>
         </button>
+
+        <button
+          type="button"
+          class="toggle-row"
+          :class="{ on: options.tls13Only }"
+          @click="updateOptions({ tls13Only: !options.tls13Only })"
+        >
+          <span class="toggle-title">{{ t('tls13Only') }}</span>
+          <span class="m3-switch" :class="{ checked: options.tls13Only }">
+            <span class="m3-thumb"></span>
+          </span>
+        </button>
       </div>
     </div>
   </transition>
@@ -474,7 +486,7 @@ function setUaMode(mode: 'auto' | 'custom') {
 
 .toggles-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -555,6 +567,12 @@ function setUaMode(mode: 'auto' | 'custom') {
 .drawer-leave-to {
   opacity: 0;
   transform: translateY(-10px) scale(0.98);
+}
+
+@media (max-width: 900px) {
+  .toggles-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 720px) {
